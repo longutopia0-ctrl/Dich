@@ -10,24 +10,46 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Locate Gradle Root Directory
+        id: locate
+        run: |
+          if [ -f "settings.gradle.kts" ]; then
+            echo "dir=." >> $GITHUB_OUTPUT
+          elif [ -f "VietGameLens-Android15-HonorX50/settings.gradle.kts" ]; then
+            echo "dir=VietGameLens-Android15-HonorX50" >> $GITHUB_OUTPUT
+          else
+            FOUND=$(find . -maxdepth 3 -name "settings.gradle.kts" | head -n 1 || true)
+            if [ -z "$FOUND" ]; then
+              echo "::error::Không tìm thấy settings.gradle.kts!"
+              exit 1
+            fi
+            echo "dir=$(dirname "$FOUND")" >> $GITHUB_OUTPUT
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK 35 & Build Tools
+        run: |
+          yes | sdkmanager --licenses || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 8.9
-      - name: Install Android SDK 35 & Licenses
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
-      - name: Build Debug & Release APKs + Run Lint
-        run: gradle assembleDebug assembleRelease lintDebug --no-daemon
+          gradle-version: '8.9'
+          validate-wrappers: false
+      - name: Build Debug APK
+        working-directory: ${{ steps.locate.outputs.dir }}
+        run: gradle assembleDebug --no-daemon
+      - name: Build Release APK
+        working-directory: ${{ steps.locate.outputs.dir }}
+        run: gradle assembleRelease lintDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: VietGameLens-Debug-APK
-          path: app/build/outputs/apk/debug/*.apk
+          path: ${{ steps.locate.outputs.dir }}/app/build/outputs/apk/debug/*.apk
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: VietGameLens-Release-APK
-          path: app/build/outputs/apk/release/*.apk
+          path: ${{ steps.locate.outputs.dir }}/app/build/outputs/apk/release/*.apk

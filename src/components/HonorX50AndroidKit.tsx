@@ -13,168 +13,68 @@ import { usePWAInstall } from '../hooks/usePWAInstall';
 
 const STARTER_TABS = [
   {
-    id: 'manifest',
-    label: 'AndroidManifest.xml',
-    path: 'app/src/main/AndroidManifest.xml',
-    code: `<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Bắt buộc trên Android 15 (API 35) để vẽ bong bóng & khung dịch đè lên game -->
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.INTERNET" />
-
-    <application
-        android:allowBackup="true"
-        android:label="ViệtGame Lens"
-        android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.NoActionBar">
-        <activity android:name=".MainActivity" android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-        <service
-            android:name=".service.FloatingOverlayService"
-            android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
-    </application>
-</manifest>`,
+    id: 'gradle',
+    label: 'app/build.gradle.kts',
+    path: 'app/build.gradle.kts',
+    code: `// Bản APK Android 15 (compileSdk = 35, arm64-v8a)
+// Tích hợp AI Local GGUF thật (llama-android) + ML Kit OCR + Language ID + ML Kit Translate Offline:
+dependencies {
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+    implementation("com.google.mlkit:text-recognition-korean:16.0.1")
+    implementation("com.google.mlkit:language-id:17.0.6")
+    implementation("com.google.mlkit:translate:17.0.3")
+    implementation("dev.ffmpegkit-maintained:llama-android:0.1.1")
+}`,
+  },
+  {
+    id: 'catalog',
+    label: 'ModelCatalog.kt',
+    path: 'app/src/main/java/com/vietgamelens/honorx50/ai/ModelCatalog.kt',
+    code: `// Danh sách model GGUF tương thích trực tiếp với llama.cpp Android arm64-v8a
+// 1. Qwen 2.5 0.5B Instruct (Q4_K_M · ~469 MB · RAM 4GB+ · Khuyên dùng cho Honor X50)
+// 2. SmolLM2 360M Instruct (Q4_K_M · ~258 MB · RAM 3GB+ · Siêu nhẹ)
+// 3. Qwen 2.5 1.5B Instruct (Q4_K_M · ~1.04 GB · RAM 7GB+ · Dịch sâu & Chat hay)
+// + Hỗ trợ nạp file .gguf tùy chọn từ bộ nhớ máy & gói ML Kit Offline (~30MB/ngôn ngữ)`,
+  },
+  {
+    id: 'manager',
+    label: 'LocalModelManager.kt',
+    path: 'app/src/main/java/com/vietgamelens/honorx50/ai/LocalModelManager.kt',
+    code: `// Quản lý tải AI Model Offline:
+// - Tải trực tiếp bằng HttpURLConnection hỗ trợ HTTP Range (Tạm dừng / Tiếp tục / Hủy / Xóa)
+// - Tự nhận diện model .gguf đã lưu trong bộ nhớ app khi mở lại
+// - Kiểm tra magic header "GGUF", dung lượng trống (StatFs), RAM (ActivityManager) & arm64-v8a`,
+  },
+  {
+    id: 'engine',
+    label: 'LocalTranslatorEngine.kt',
+    path: 'app/src/main/java/com/vietgamelens/honorx50/ai/LocalTranslatorEngine.kt',
+    code: `// Pipeline dịch hoàn toàn offline (KHÔNG gọi Gemini / server ngoài):
+// OCR (ML Kit v2 đa ngôn ngữ) -> Tự nhận diện ngôn ngữ (LanguageIdentification 17.0.6)
+// -> Chạy AI Local GGUF qua Llama.loadModel / Llama.complete (có Mutex chống xung đột RAM)
+// -> Hoặc ML Kit Translate Offline + Từ điển & Bộ nhớ Giới tính Nam/Nữ theo từng Hồ sơ Game.`,
   },
   {
     id: 'overlay',
     label: 'FloatingOverlayService.kt',
     path: 'app/src/main/java/com/vietgamelens/honorx50/service/FloatingOverlayService.kt',
-    code: `package com.vietgamelens.honorx50.service
-
-import android.app.*
-import android.content.Intent
-import android.graphics.Color
-import android.graphics.PixelFormat
-import android.media.projection.MediaProjection
-import android.media.projection.MediaProjectionManager
-import android.os.Build
-import android.os.IBinder
-import android.view.Gravity
-import android.view.WindowManager
-import android.widget.TextView
-
-class FloatingOverlayService : Service() {
-    private lateinit var windowManager: WindowManager
-    private var mediaProjection: MediaProjection? = null
-    private var bubbleView: TextView? = null
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(101, buildNotification())
-        val resultCode = intent?.getIntExtra("RESULT_CODE", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
-        val data = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent?.getParcelableExtra("DATA", Intent::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent?.getParcelableExtra("DATA")
-        }
-        if (resultCode == Activity.RESULT_OK && data != null) {
-            val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            mediaProjection = mgr.getMediaProjection(resultCode, data)
-        }
-        setupFloatingHud()
-        return START_NOT_STICKY
-    }
-
-    private fun setupFloatingHud() {
-        if (bubbleView != null) return
-        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            else WindowManager.LayoutParams.TYPE_PHONE,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = 24
-            y = 220
-        }
-
-        val bubble = TextView(this).apply {
-            text = "Dịch Game"
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#CC1D4ED8"))
-            setPadding(28, 18, 28, 18)
-        }
-        bubbleView = bubble
-        windowManager.addView(bubble, params)
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        bubbleView?.let { windowManager.removeView(it) }
-        mediaProjection?.stop()
-    }
-
-    private fun buildNotification(): Notification {
-        val channelId = "vietgamelens_overlay"
-        val channel = NotificationChannel(channelId, "Dịch màn hình Game", NotificationManager.IMPORTANCE_LOW)
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        return Notification.Builder(this, channelId)
-            .setContentTitle("ViệtGame Lens đang chạy nền")
-            .setContentText("Chạm bóng nổi để khoanh khung hoặc hỏi đáp game")
-            .setSmallIcon(android.R.drawable.ic_menu_search)
-            .build()
-    }
-
-    override fun onBind(intent: Intent?): IBinder? = null
-}`,
-  },
-  {
-    id: 'local',
-    label: 'LocalTranslatorEngine.kt',
-    path: 'app/src/main/java/com/vietgamelens/honorx50/ai/LocalTranslatorEngine.kt',
-    code: `package com.vietgamelens.honorx50.ai
-
-data class CharacterGenderRecord(
-    val nameOriginal: String,
-    val nameVi: String,
-    val gender: String,
-    val pronouns: String
-)
-
-class LocalGameTranslatorPromptBuilder {
-    fun buildPrompt(
-        ocrText: String,
-        speaker: String,
-        memory: List<CharacterGenderRecord>
-    ): String {
-        val known = memory.find { it.nameOriginal == speaker }
-        val genderRule = if (known != null) {
-            "Nhân vật $speaker là \${known.gender}, xưng hô: \${known.pronouns}."
-        } else {
-            "Chưa rõ giới tính của $speaker. Nếu mơ hồ, hãy trả về [ASK_GENDER:$speaker] để UI hỏi trực tiếp người chơi."
-        }
-        return """
-            Dịch câu thoại game sau sang tiếng Việt tự nhiên:
-            $genderRule
-            Người nói: $speaker
-            Văn bản: $ocrText
-        """.trimIndent()
-    }
-}`,
+    code: `// Overlay Android 15 (Honor X50):
+// - Bấm 1 chạm nút "Dịch" -> ẩn lớp phủ 150ms, chụp sạch màn game, dịch & hiện phụ đề
+// - Bấm "+ Khung" -> tạo khung di chuyển & co giãn; "Khóa" -> bấm xuyên chơi game
+// - Hỗ trợ xoay ngang/dọc game (onConfigurationChanged), tự dịch thông minh, Chat AI nổi`,
   },
   {
     id: 'workflow',
     label: 'build-apk.yml',
     path: '.github/workflows/build-apk.yml',
-    code: `name: Build Android 15 APK
+    code: `name: Build Android 15 APK (Offline Local AI)
 
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches: [ main, master ]
 
 jobs:
   build:
@@ -188,17 +88,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
-      - name: Build Debug APK
-        run: gradle assembleDebug
-      - uses: actions/upload-artifact@v4
-        with:
-          name: VietGameLens-HonorX50-APK
-          path: app/build/outputs/apk/debug/app-debug.apk`,
+      - name: Install Android SDK 35 & Licenses
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+      - name: Build Debug & Release APKs + Run Lint
+        run: gradle assembleDebug assembleRelease lintDebug --no-daemon`,
   },
 ];
 
 export const HonorX50AndroidKit: React.FC = () => {
-  const [selectedId, setSelectedId] = useState<string>('manifest');
+  const [selectedId, setSelectedId] = useState<string>('gradle');
   const [copied, setCopied] = useState(false);
   const { isInstallable, isInstalled, install } = usePWAInstall();
 
@@ -222,27 +122,27 @@ export const HonorX50AndroidKit: React.FC = () => {
           </div>
           <div className="flex-1">
             <h2 className="text-base font-semibold text-white">
-              Dịch màn hình trên 1 máy Honor X50 duy nhất (Android 15)
+              APK Android 15 Offline cho Honor X50 (AI Local GGUF + ML Kit)
             </h2>
             <p className="mt-1 text-xs leading-relaxed text-slate-300">
-              Để có <strong>nút &ldquo;Dịch&rdquo; nổi 1 chạm</strong> và <strong>nút &ldquo;+ Khung&rdquo; tạo khung di chuyển</strong> đè trực tiếp lên game ngay trên <strong>cùng 1 chiếc Honor X50</strong> (trình duyệt web không thể tự vẽ đè lên game khác), bạn cần cài bản APK Android 15. Hãy tải gói <code>.ZIP</code> hoàn chỉnh bên dưới (đã lập trình đủ nút Dịch 1 chạm tự ẩn phụ đề trước khi chụp, tạo khung kéo thả co giãn, khóa khung bấm xuyên game, Chat AI nổi, ML Kit OCR/Translate offline và hỏi Nam/Nữ).
+              Bộ mã nguồn APK hoàn chỉnh chạy <strong>100% offline trên điện thoại</strong> (không cần API key hay máy chủ ngoài). APK gọn nhẹ tách rời model: sau khi build &amp; cài APK từ GitHub Actions, bạn mở tab <strong>AI Model</strong> trong app để tải 1 lần các model <strong>GGUF (Qwen 2.5 0.5B / 1.5B, SmolLM2)</strong> hoặc gói <strong>ML Kit (~30MB)</strong> về bộ nhớ máy (hỗ trợ tạm dừng, tiếp tục, kiểm tra RAM, hồ sơ riêng từng game).
             </p>
           </div>
         </div>
 
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {/* Option 1: 1-Click PWA App on Honor X50 */}
+          {/* Option 1: PWA Web Preview */}
           <div className="flex flex-col justify-between rounded-xl border border-white/10 bg-[#1B1F29] p-4">
             <div>
               <div className="text-xs font-semibold text-sky-300">
-                Cách 1: Cài &amp; Dùng App ngay trên Honor X50 (1 chạm)
+                Cách 1: Dùng bản Web / PWA trên trình duyệt
               </div>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
                 {isInstalled
-                  ? 'Bạn đang chạy ở chế độ ứng dụng độc lập trên màn hình chính.'
+                  ? 'Bạn đang chạy bản Web ở chế độ ứng dụng độc lập.'
                   : inIframe
-                  ? 'Trình xem trước đang nằm trong khung nhúng nên Chrome chưa bật nút cài trực tiếp. Hãy mở đường dẫn riêng dưới đây bằng Chrome trên Honor X50 để cài bằng 1 chạm.'
-                  : 'Cài thành biểu tượng ứng dụng độc lập lên màn hình chính Android 15, chạy toàn màn hình và tải AI Local trực tiếp.'}
+                  ? 'Trình xem trước đang nằm trong khung nhúng. Mở tab riêng để cài bản Web/PWA thử nghiệm (lưu ý: để có nút Dịch nổi đè lên game trên 1 máy, hãy dùng Cách 2).'
+                  : 'Cài bản Web lên màn hình chính để thử nghiệm giao diện (không hỗ trợ vẽ nổi đè lên game Android khác).'}
               </p>
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
@@ -253,7 +153,7 @@ export const HonorX50AndroidKit: React.FC = () => {
                   className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#3B82F6] px-4 py-2 text-xs font-semibold text-white hover:bg-[#2563EB]"
                 >
                   <Download className="h-4 w-4" />
-                  Cài App lên máy ngay (1 Click)
+                  Cài bản Web App (PWA)
                 </button>
               ) : (
                 <a
@@ -263,20 +163,20 @@ export const HonorX50AndroidKit: React.FC = () => {
                   className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#3B82F6] px-4 py-2 text-xs font-semibold text-white hover:bg-[#2563EB]"
                 >
                   <ExternalLink className="h-4 w-4" />
-                  Mở tab riêng để cài App (1 Click)
+                  Mở tab riêng (Web / PWA)
                 </a>
               )}
             </div>
           </div>
 
-          {/* Option 2: 1-Click ZIP Download of Complete Android 15 Gradle + GitHub APK Builder */}
+          {/* Option 2: 1-Click ZIP Download of Complete Offline Android 15 Project */}
           <div className="flex flex-col justify-between rounded-xl border border-emerald-500/30 bg-[#1B1F29] p-4">
             <div>
               <div className="text-xs font-semibold text-emerald-300">
-                Cách 2: Tải trọn bộ Dự án APK Android 15 (.ZIP · 1 Click)
+                Cách 2: Tải bộ Dự án APK Android 15 Offline (.ZIP · 1 Click)
               </div>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-                Môi trường web không có sẵn Android SDK để xuất file `.apk` nhị phân trực tiếp. File `.ZIP` này đóng gói đủ mã nguồn Gradle + Kotlin + script GitHub Actions để tự biên dịch ra file `.apk` cài cho Honor X50.
+                Chứa đầy đủ mã nguồn Gradle + Kotlin Compose: <code>llama-android</code> (GGUF offline), ML Kit OCR + Language ID + Translate, Quản lý tải model (tạm dừng/tiếp tục/xóa/kiểm tra GGUF), Hồ sơ riêng từng game và GitHub Actions xuất cả APK Debug &amp; Release.
               </p>
             </div>
             <div className="mt-3">
@@ -286,7 +186,7 @@ export const HonorX50AndroidKit: React.FC = () => {
                 className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
               >
                 <FolderArchive className="h-4 w-4" />
-                Tải trọn bộ Dự án APK (.ZIP)
+                Tải trọn bộ Dự án APK Offline (.ZIP)
               </a>
             </div>
           </div>
@@ -296,36 +196,36 @@ export const HonorX50AndroidKit: React.FC = () => {
       {/* Hardware & Local AI Spec Card for Honor X50 */}
       <div className="rounded-2xl border border-white/10 bg-[#151820] p-4 sm:p-5">
         <h3 className="text-sm font-semibold text-white">
-          Cấu hình khuyến nghị cho Honor X50 (Snapdragon 6 Gen 1 · Android 15)
+          Cấu hình Offline thực tế trong APK cho Honor X50 (Snapdragon 6 Gen 1 · arm64-v8a)
         </h3>
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="rounded-xl bg-[#1B1F29] p-3.5">
             <div className="flex items-center gap-2 text-xs font-semibold text-sky-300">
               <Cpu className="h-4 w-4" />
-              Model Local nhẹ
+              Runtime llama.cpp GGUF
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-              <strong>Qwen2.5-0.5B / 1.5B (Q4)</strong> hoặc <strong>SmolLM2-360M</strong>: chạy mượt trên RAM 8–12GB, ít nóng máy khi chơi game song song.
+              Dùng <code>llama-android:0.1.1</code> chạy file <strong>.gguf</strong> (Qwen2.5 0.5B / 1.5B, SmolLM2 360M) hoặc tự nạp file <code>.gguf</code> từ bộ nhớ máy — kiểm tra header GGUF &amp; RAM trống trước khi chạy.
             </p>
           </div>
 
           <div className="rounded-xl bg-[#1B1F29] p-3.5">
             <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
               <Layers className="h-4 w-4" />
-              OCR đọc chữ siêu nhanh
+              OCR &amp; Nhận diện Ngôn ngữ
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-              <strong>Google ML Kit v2</strong> (trong APK) hoặc <strong>Tesseract OCR</strong> (trong bản App Web): đọc Nhật/Trung/Hàn/Anh offline ngay trên thiết bị.
+              <strong>ML Kit OCR v2</strong> (Nhật/Trung/Hàn/Anh) + <strong>Language ID 17.0.6</strong> + gói <strong>ML Kit Translate (~30MB)</strong> chạy song song hoàn toàn không cần Internet.
             </p>
           </div>
 
           <div className="rounded-xl bg-[#1B1F29] p-3.5">
             <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
               <Smartphone className="h-4 w-4" />
-              Quyền Android 15 (MagicOS)
+              Hồ sơ từng Game &amp; Xoay màn
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-              Bật <strong>Hiển thị trên ứng dụng khác</strong>, tắt tối ưu pin cho Service và cấp quyền <strong>MediaProjection</strong> khi mở bong bóng nổi.
+              Mỗi game có hồ sơ riêng lưu Nhân vật (Nam/Nữ), Từ điển, Khung dịch và Lịch sử; tự cập nhật khung &amp; VirtualDisplay khi xoay ngang/dọc trên Android 15.
             </p>
           </div>
         </div>
@@ -336,10 +236,10 @@ export const HonorX50AndroidKit: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-semibold text-white">
-              Xem &amp; tải lẻ từng tệp trong bộ dự án Android 15
+              Kiểm tra &amp; tải từng tệp nguồn trong bộ APK Android 15
             </h3>
             <p className="text-xs text-slate-400">
-              Toàn bộ các tệp này đều đã có sẵn bên trong file `.ZIP` ở trên.
+              Nhấn nút Tải bên phải để tải toàn văn tệp hoàn chỉnh (hoặc tải toàn bộ trong file .ZIP ở trên).
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -349,7 +249,7 @@ export const HonorX50AndroidKit: React.FC = () => {
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/10 bg-[#1B1F29] px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-[#232836]"
             >
               {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-              {copied ? 'Đã chép' : 'Chép mã'}
+              {copied ? 'Đã chép' : 'Chép đoạn mã'}
             </button>
             <a
               href={`/api/download/android-file?path=${encodeURIComponent(activeTab.path)}`}
